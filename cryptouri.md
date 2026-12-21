@@ -55,10 +55,14 @@ by ASCII range. The encoding procedure gives the numeric order.
 ```abnf
 crypto-uri = uri-hrp ":" body [ "#" fragment ]
 token      = token-hrp "-" body
-uri-hrp    = %s"crypto:" uri-kind ":" alg [ "+" alg ]
-token-hrp  = %s"crypto-" token-kind "-" alg [ "_" alg ]
+uri-hrp    = %s"crypto:" uri-kind ":" alg [ "+" alg ] /
+             %s"crypto:fingerprint:" target %s":sha256"
+token-hrp  = %s"crypto-" token-kind "-" alg [ "_" alg ] /
+             %s"crypto-fingerprint-" target %s"-sha256"
 uri-kind   = %s"pub:key" / %s"sec:key" / %s"hash" / %s"sig"
 token-kind = %s"pub-key" / %s"sec-key" / %s"hash" / %s"sig"
+target     = %s"mlkem512" / %s"mlkem768" / %s"mlkem1024" /
+             %s"ed25519" / %s"spki"
 alg        = 1*(%x61-7A / %x30-39)
 body       = *symbol check
 check      = 6symbol
@@ -78,11 +82,12 @@ serialization omits it. Tokens MUST NOT have a fragment.
 
 ## Object types
 
-The kind and algorithm together determine the meaning and length of the
-payload. A decoder MUST reject unsupported combinations and incorrect
+The HRP determines the meaning and length of the payload.
+A decoder MUST reject unsupported combinations and incorrect
 lengths. It MUST NOT infer the algorithm from the number of bytes.
-The optional second algorithm is permitted only for the HKDF combinations
-below. All payloads use raw bytes without ASN.1 or length prefixes.
+The optional suffix introduced by `+` or `_` is permitted only for the
+HKDF combinations below. All payloads use raw bytes without ASN.1 or
+length prefixes.
 
 ### ML-KEM keys
 
@@ -141,11 +146,86 @@ The token form uses `hkdfsha256_aes256gcm`. The consuming protocol
 specifies the salt, context, and output length under RFC 5869.
 Parsing or serializing a key never runs the KDF.
 
-A `crypto:hash:sha256:` URI carries a digest. It says nothing about
-the input to SHA-256. To use a digest as a key fingerprint, a protocol
-must specify which key representation to hash, how it identifies the
-algorithm, and how a verifier obtains the expected digest. The Bech32m
-checksum serves a separate purpose.
+A `crypto:hash:sha256:` URI carries a digest without identifying its
+input. A public key fingerprint also identifies the representation
+used to compute the digest.
+
+## Public key fingerprints
+
+A fingerprint has the URI prefix `crypto:fingerprint:<target>:sha256:`
+or the token prefix `crypto-fingerprint-<target>-sha256-`. The target
+names the public key algorithm for a native fingerprint or the
+representation `spki` for an optional SPKI fingerprint.
+
+In both forms, the payload MUST be the 32 bytes of the SHA-256 digest,
+in order. Encode those bytes as 52 data symbols followed by six Bech32m
+check symbols. The checksum covers the fingerprint's own HRP and data.
+
+### Native fingerprints
+
+The input to SHA-256 MUST be the canonical public key URI, including
+its algorithm label and its six Bech32m check symbols. For example, the
+fingerprint of an ML-KEM-768 key commits to the literal prefix
+`crypto:pub:key:mlkem768:` as well as the encoded key.
+
+1. Start with a public key and its algorithm. For text input, decode
+   and validate the original URI or token first, including its checksum.
+   Reject any object other than a public key. For a key pair, use the
+   public key alone. Never hash a secret key or seed.
+2. Encode the key as a lowercase, colon-separated `crypto:pub:key:`
+   URI using the Bech32m rules in this specification. Omit the fragment
+   and its `#`. When converting a token, recompute the checksum for the
+   URI HRP. Replacing the dashes alone leaves the wrong checksum.
+3. Hash the exact ASCII bytes from the first `c` through the last check
+   symbol. Append no whitespace, line ending, or NUL byte. Use the same
+   algorithm label as the public key for the fingerprint target.
+
+The canonical encoding for this calculation is fixed by these rules.
+An implementation MAY stream the URI bytes directly into SHA-256.
+
+For the ML-KEM-768 seed in the opening example, the public key URI
+occupies 1925 bytes. Its native fingerprint occupies 93 characters.
+Join the lines without whitespace.
+
+```text
+crypto:fingerprint:mlkem768:sha256:
+neuhte72czdghe2ylxvwzpwa0gfxtxxqzyn0rwl5w4jm7jy95s7q925hd7
+```
+
+### Optional SPKI fingerprints
+
+Implementations MAY support the target `spki`. Its digest is SHA-256
+over the complete DER encoding of one SubjectPublicKeyInfo (SPKI),
+including the outer sequence, algorithm identifier, and public key
+bit string. This is the SPKI fingerprint described in
+[RFC 7469, Section 2.4](https://www.rfc-editor.org/rfc/rfc7469#section-2.4).
+The key algorithm need not have a CryptoURI label.
+
+When the SPKI comes from a certificate, hash the exact DER bytes of
+the SPKI field alone. Preserve the algorithm parameters and public key
+encoding. Exclude the rest of the certificate and any PEM armor.
+
+An encoder given a precomputed SHA-256 SPKI digest MUST use those 32
+bytes directly, without hashing them again. Decode any hexadecimal or
+Base64 representation to bytes first. Carrying such a digest requires
+no ASN.1 parser. The following fingerprint uses the same ML-KEM-768
+key with its SPKI encoding from RFC 9935. Join the lines as before.
+
+```text
+crypto:fingerprint:spki:sha256:
+cglz8hfafpdfy4kd5zf43f9zsmsqkdeakyrkr6kln8m3qeyu5vwqxg646d
+```
+
+### Verification
+
+Obtain the expected fingerprint from a trusted source. The verifier
+MUST check the fingerprint kind, target, and hash algorithm. For a
+native fingerprint, the target MUST match the candidate public key's
+algorithm. Recompute the digest from the candidate's canonical public
+key URI or DER SPKI, as selected by the expected target. Verification
+MUST fail on any mismatch in the 32 digest bytes or any unsupported
+target. Never retry with a different representation or accept a
+generic `hash` object in place of a fingerprint.
 
 ## Encoding
 
@@ -197,14 +277,14 @@ the type before allocating payload storage.
 3. Discard the six check words. Recover whole bytes from the remaining
    bits, most significant first. Reject five or more leftover bits or any
    nonzero leftover bit. Reject an incorrect byte count for the type.
-4. Return the type, any intended derivation algorithm, and the bytes.
-   Return the comment separately if requested.
+4. Return the type, any fingerprint target or intended derivation
+   algorithm, and the bytes. Return the comment separately if requested.
 
 A decoder MUST reject any failed check before returning an object.
 Before use, the caller MUST check the kind, algorithm, and any specified
 HKDF output algorithm against the intended operation.
-Two encodings refer to the same object when their types, intended
-derivation algorithms, and binary payloads agree.
+Two encodings refer to the same object when their types, algorithms,
+fingerprint targets, and binary payloads agree.
 
 ## Constant-time implementation
 

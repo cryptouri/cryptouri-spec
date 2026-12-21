@@ -27,8 +27,9 @@ CryptoURI represents cryptographic objects as self-contained URIs and
 dash-separated tokens. A Bech32m checksum covers the kind of object,
 the algorithm, and the payload. This document defines encodings for
 ML-KEM encapsulation keys and secret seeds, as well as symmetric keys,
-key derivation inputs, digests, and Ed25519 objects. It describes how
-to process secret values in constant time.
+key derivation inputs, digests, and Ed25519 objects. It defines public
+key fingerprints over canonical URIs, an optional encoding for SPKI
+fingerprints, and constant-time handling of secret values.
 
 {mainmatter}
 
@@ -39,6 +40,8 @@ syntax of [@!RFC3986] and ABNF as defined by
 [@!RFC5234] and [@!RFC7405]. The checksum follows [@!BIP173] and [@!BIP350].
 ML-KEM keys follow [@!FIPS203] with the seed order of [@!RFC9935].
 HKDF is defined in [@!RFC5869] and Ed25519 in [@!RFC8032].
+Fingerprints use SHA-256 [@!FIPS180-4]. The optional SPKI form carries
+the digest described in Section 2.4 of [@RFC7469].
 
 {{cryptouri.md}}
 
@@ -48,6 +51,26 @@ This document requests no IANA action. The `crypto` URI scheme is a
 proposal for use by applications that agree on this format.
 
 {backmatter}
+
+<reference anchor="FIPS180-4" target="https://doi.org/10.6028/NIST.FIPS.180-4">
+  <front>
+    <title>Secure Hash Standard</title>
+    <author><organization>National Institute of Standards and Technology</organization></author>
+    <date year="2015" month="August"/>
+  </front>
+  <seriesInfo name="FIPS" value="180-4"/>
+</reference>
+
+<reference anchor="RFC7469" target="https://www.rfc-editor.org/rfc/rfc7469">
+  <front>
+    <title>Public Key Pinning Extension for HTTP</title>
+    <author initials="C." surname="Evans"/>
+    <author initials="C." surname="Palmer"/>
+    <author initials="R." surname="Sleevi"/>
+    <date year="2015" month="April"/>
+  </front>
+  <seriesInfo name="RFC" value="7469"/>
+</reference>
 
 <reference anchor="RFC2119" target="https://www.rfc-editor.org/rfc/rfc2119">
   <front>

@@ -15,8 +15,9 @@
 dash-separated tokens. A Bech32m checksum covers the kind of object,
 the algorithm, and the payload. This document defines encodings for
 ML-KEM encapsulation keys and secret seeds, as well as symmetric keys,
-key derivation inputs, digests, and Ed25519 objects. It describes how
-to process secret values in constant time.</t>
+key derivation inputs, digests, and Ed25519 objects. It defines public
+key fingerprints over canonical URIs, an optional encoding for SPKI
+fingerprints, and constant-time handling of secret values.</t>
 </abstract>
 
 </front>
@@ -28,7 +29,9 @@ to process secret values in constant time.</t>
 syntax of <xref target="RFC3986"></xref> and ABNF as defined by
 <xref target="RFC5234"></xref> and <xref target="RFC7405"></xref>. The checksum follows <xref target="BIP173"></xref> and <xref target="BIP350"></xref>.
 ML-KEM keys follow <xref target="FIPS203"></xref> with the seed order of <xref target="RFC9935"></xref>.
-HKDF is defined in <xref target="RFC5869"></xref> and Ed25519 in <xref target="RFC8032"></xref>.</t>
+HKDF is defined in <xref target="RFC5869"></xref> and Ed25519 in <xref target="RFC8032"></xref>.
+Fingerprints use SHA-256 <xref target="FIPS180-4"></xref>. The optional SPKI form carries
+the digest described in Section 2.4 of <xref target="RFC7469"></xref>.</t>
 </section>
 
 <section anchor="cryptouri"><name>CryptoURI</name>
@@ -78,10 +81,14 @@ by ASCII range. The encoding procedure gives the numeric order.</t>
 
 <sourcecode type="abnf"><![CDATA[crypto-uri = uri-hrp ":" body [ "#" fragment ]
 token      = token-hrp "-" body
-uri-hrp    = %s"crypto:" uri-kind ":" alg [ "+" alg ]
-token-hrp  = %s"crypto-" token-kind "-" alg [ "_" alg ]
+uri-hrp    = %s"crypto:" uri-kind ":" alg [ "+" alg ] /
+             %s"crypto:fingerprint:" target %s":sha256"
+token-hrp  = %s"crypto-" token-kind "-" alg [ "_" alg ] /
+             %s"crypto-fingerprint-" target %s"-sha256"
 uri-kind   = %s"pub:key" / %s"sec:key" / %s"hash" / %s"sig"
 token-kind = %s"pub-key" / %s"sec-key" / %s"hash" / %s"sig"
+target     = %s"mlkem512" / %s"mlkem768" / %s"mlkem1024" /
+             %s"ed25519" / %s"spki"
 alg        = 1*(%x61-7A / %x30-39)
 body       = *symbol check
 check      = 6symbol
@@ -99,11 +106,12 @@ serialization omits it. Tokens MUST NOT have a fragment.</t>
 </section>
 
 <section anchor="object-types"><name>Object types</name>
-<t>The kind and algorithm together determine the meaning and length of the
-payload. A decoder MUST reject unsupported combinations and incorrect
+<t>The HRP determines the meaning and length of the payload.
+A decoder MUST reject unsupported combinations and incorrect
 lengths. It MUST NOT infer the algorithm from the number of bytes.
-The optional second algorithm is permitted only for the HKDF combinations
-below. All payloads use raw bytes without ASN.1 or length prefixes.</t>
+The optional suffix introduced by <tt>+</tt> or <tt>_</tt> is permitted only for the
+HKDF combinations below. All payloads use raw bytes without ASN.1 or
+length prefixes.</t>
 
 <section anchor="ml-kem-keys"><name>ML-KEM keys</name>
 <t>For each algorithm below, the URI HRPs are <tt>crypto:pub:key:</tt> followed by
@@ -229,11 +237,81 @@ to disclose their contents.</t>
 The token form uses <tt>hkdfsha256_aes256gcm</tt>. The consuming protocol
 specifies the salt, context, and output length under RFC 5869.
 Parsing or serializing a key never runs the KDF.</t>
-<t>A <tt>crypto:hash:sha256:</tt> URI carries a digest. It says nothing about
-the input to SHA-256. To use a digest as a key fingerprint, a protocol
-must specify which key representation to hash, how it identifies the
-algorithm, and how a verifier obtains the expected digest. The Bech32m
-checksum serves a separate purpose.</t>
+<t>A <tt>crypto:hash:sha256:</tt> URI carries a digest without identifying its
+input. A public key fingerprint also identifies the representation
+used to compute the digest.</t>
+</section>
+</section>
+
+<section anchor="public-key-fingerprints"><name>Public key fingerprints</name>
+<t>A fingerprint has the URI prefix <tt>crypto:fingerprint:&lt;target&gt;:sha256:</tt>
+or the token prefix <tt>crypto-fingerprint-&lt;target&gt;-sha256-</tt>. The target
+names the public key algorithm for a native fingerprint or the
+representation <tt>spki</tt> for an optional SPKI fingerprint.</t>
+<t>In both forms, the payload MUST be the 32 bytes of the SHA-256 digest,
+in order. Encode those bytes as 52 data symbols followed by six Bech32m
+check symbols. The checksum covers the fingerprint's own HRP and data.</t>
+
+<section anchor="native-fingerprints"><name>Native fingerprints</name>
+<t>The input to SHA-256 MUST be the canonical public key URI, including
+its algorithm label and its six Bech32m check symbols. For example, the
+fingerprint of an ML-KEM-768 key commits to the literal prefix
+<tt>crypto:pub:key:mlkem768:</tt> as well as the encoded key.</t>
+
+<ol spacing="compact">
+<li>Start with a public key and its algorithm. For text input, decode
+and validate the original URI or token first, including its checksum.
+Reject any object other than a public key. For a key pair, use the
+public key alone. Never hash a secret key or seed.</li>
+<li>Encode the key as a lowercase, colon-separated <tt>crypto:pub:key:</tt>
+URI using the Bech32m rules in this specification. Omit the fragment
+and its <tt>#</tt>. When converting a token, recompute the checksum for the
+URI HRP. Replacing the dashes alone leaves the wrong checksum.</li>
+<li>Hash the exact ASCII bytes from the first <tt>c</tt> through the last check
+symbol. Append no whitespace, line ending, or NUL byte. Use the same
+algorithm label as the public key for the fingerprint target.</li>
+</ol>
+<t>The canonical encoding for this calculation is fixed by these rules.
+An implementation MAY stream the URI bytes directly into SHA-256.</t>
+<t>For the ML-KEM-768 seed in the opening example, the public key URI
+occupies 1925 bytes. Its native fingerprint occupies 93 characters.
+Join the lines without whitespace.</t>
+
+<sourcecode type="text"><![CDATA[crypto:fingerprint:mlkem768:sha256:
+neuhte72czdghe2ylxvwzpwa0gfxtxxqzyn0rwl5w4jm7jy95s7q925hd7
+]]></sourcecode>
+</section>
+
+<section anchor="optional-spki-fingerprints"><name>Optional SPKI fingerprints</name>
+<t>Implementations MAY support the target <tt>spki</tt>. Its digest is SHA-256
+over the complete DER encoding of one SubjectPublicKeyInfo (SPKI),
+including the outer sequence, algorithm identifier, and public key
+bit string. This is the SPKI fingerprint described in
+<eref target="https://www.rfc-editor.org/rfc/rfc7469#section-2.4">RFC 7469, Section 2.4</eref>.
+The key algorithm need not have a CryptoURI label.</t>
+<t>When the SPKI comes from a certificate, hash the exact DER bytes of
+the SPKI field alone. Preserve the algorithm parameters and public key
+encoding. Exclude the rest of the certificate and any PEM armor.</t>
+<t>An encoder given a precomputed SHA-256 SPKI digest MUST use those 32
+bytes directly, without hashing them again. Decode any hexadecimal or
+Base64 representation to bytes first. Carrying such a digest requires
+no ASN.1 parser. The following fingerprint uses the same ML-KEM-768
+key with its SPKI encoding from RFC 9935. Join the lines as before.</t>
+
+<sourcecode type="text"><![CDATA[crypto:fingerprint:spki:sha256:
+cglz8hfafpdfy4kd5zf43f9zsmsqkdeakyrkr6kln8m3qeyu5vwqxg646d
+]]></sourcecode>
+</section>
+
+<section anchor="verification"><name>Verification</name>
+<t>Obtain the expected fingerprint from a trusted source. The verifier
+MUST check the fingerprint kind, target, and hash algorithm. For a
+native fingerprint, the target MUST match the candidate public key's
+algorithm. Recompute the digest from the candidate's canonical public
+key URI or DER SPKI, as selected by the expected target. Verification
+MUST fail on any mismatch in the 32 digest bytes or any unsupported
+target. Never retry with a different representation or accept a
+generic <tt>hash</tt> object in place of a fingerprint.</t>
 </section>
 </section>
 
@@ -288,14 +366,14 @@ The result MUST equal <tt>0x2bc830a3</tt>.</li>
 <li>Discard the six check words. Recover whole bytes from the remaining
 bits, most significant first. Reject five or more leftover bits or any
 nonzero leftover bit. Reject an incorrect byte count for the type.</li>
-<li>Return the type, any intended derivation algorithm, and the bytes.
-Return the comment separately if requested.</li>
+<li>Return the type, any fingerprint target or intended derivation
+algorithm, and the bytes. Return the comment separately if requested.</li>
 </ol>
 <t>A decoder MUST reject any failed check before returning an object.
 Before use, the caller MUST check the kind, algorithm, and any specified
 HKDF output algorithm against the intended operation.
-Two encodings refer to the same object when their types, intended
-derivation algorithms, and binary payloads agree.</t>
+Two encodings refer to the same object when their types, algorithms,
+fingerprint targets, and binary payloads agree.</t>
 </section>
 
 <section anchor="constant-time-implementation"><name>Constant-time implementation</name>
@@ -485,6 +563,7 @@ proposal for use by applications that agree on this format.</t>
 </middle>
 
 <back>
+<references><name>References</name>
 <references><name>Normative References</name>
 <reference anchor="BIP173" target="https://bips.dev/173/">
   <front>
@@ -502,6 +581,16 @@ proposal for use by applications that agree on this format.</t>
     <date year="2021"></date>
   </front>
   <seriesInfo name="BIP" value="350"></seriesInfo>
+</reference>
+<reference anchor="FIPS180-4" target="https://doi.org/10.6028/NIST.FIPS.180-4">
+  <front>
+    <title>Secure Hash Standard</title>
+    <author>
+      <organization>National Institute of Standards and Technology</organization>
+    </author>
+    <date year="2015" month="August"></date>
+  </front>
+  <seriesInfo name="FIPS" value="180-4"></seriesInfo>
 </reference>
 <reference anchor="FIPS203" target="https://doi.org/10.6028/NIST.FIPS.203">
   <front>
@@ -585,6 +674,19 @@ proposal for use by applications that agree on this format.</t>
   </front>
   <seriesInfo name="RFC" value="9935"></seriesInfo>
 </reference>
+</references>
+<references><name>Informative References</name>
+<reference anchor="RFC7469" target="https://www.rfc-editor.org/rfc/rfc7469">
+  <front>
+    <title>Public Key Pinning Extension for HTTP</title>
+    <author initials="C." surname="Evans"></author>
+    <author initials="C." surname="Palmer"></author>
+    <author initials="R." surname="Sleevi"></author>
+    <date year="2015" month="April"></date>
+  </front>
+  <seriesInfo name="RFC" value="7469"></seriesInfo>
+</reference>
+</references>
 </references>
 
 </back>

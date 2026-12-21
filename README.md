@@ -6,8 +6,9 @@ A CryptoURI carries the bytes of a cryptographic object along with its
 type and algorithm. The same object has a URI form and a dash-separated
 token form. Both have a Bech32m checksum.
 
-This is a working draft. Start with the [ML-KEM example](cryptouri.md#example)
-and the [constant-time implementation guide](cryptouri.md#constant-time-implementation).
+This is a working draft. Start with the [ML-KEM example](cryptouri.md#example),
+[public key fingerprints](cryptouri.md#public-key-fingerprints), and the
+[constant-time implementation guide](cryptouri.md#constant-time-implementation).
 The draft draws on the discussions of [purpose](https://github.com/cryptouri/cryptouri-spec-old/issues/1)
 and [namespaces](https://github.com/cryptouri/cryptouri-spec-old/issues/2).
 The [Rust implementation at e934b82](https://github.com/cryptouri/cryptouri.rs/tree/e934b820b92124947c4a443908815db254b30bb2)
@@ -42,7 +43,7 @@ does not submit it to the IETF.
 ## Test vectors
 
 All keys here are public test data. Never use them in a deployment.
-Each of the 18 records in [vectors.txt](vectors.txt) has three lines,
+Each of the 26 records in [vectors.txt](vectors.txt) has three lines,
 in order, separated from the next record by a blank line.
 
 1. Payload bytes in hexadecimal.
@@ -60,10 +61,42 @@ excluding the line ending.
 | ML-KEM-768 | `00` through `3f` | 133 | 1925 |
 | ML-KEM-1024 | `80` through `bf` | 134 | 2540 |
 
-The remaining records cover the eight other types and the four HKDF
+Records 7 through 18 cover the eight other types and the four HKDF
 output algorithms. The Ed25519 seed, public key, and signature come from
 RFC 8032, Section 7.1, TEST 1. The SHA-256 input is the ASCII string
 `abc`.
+
+### Fingerprint vectors
+
+Records 19 through 26 give two fingerprints per public key in the order
+below. Each native fingerprint is followed by the optional SPKI fingerprint
+for the same key.
+
+To reproduce a native fingerprint, hash the public key URI exactly as
+written, excluding its line ending. Decoding the corresponding token or
+appending `#example` to the URI and then canonicalizing must give the same
+result. For example, the ML-KEM-768 public key is on line 14.
+
+```sh
+sed -n '14p' vectors.txt | tr -d '\r\n' | openssl dgst -sha256
+```
+
+To reproduce an SPKI fingerprint, concatenate the DER prefix below and
+the raw public key, then hash the resulting bytes with SHA-256. Decode
+both hexadecimal strings to bytes before concatenating them.
+
+| Algorithm | DER prefix (hex) |
+| --- | --- |
+| `mlkem512` | `30820332300b06096086480165030404010382032100` |
+| `mlkem768` | `308204b2300b0609608648016503040402038204a100` |
+| `mlkem1024` | `30820632300b06096086480165030404030382062100` |
+| `ed25519` | `302a300506032b6570032100` |
+
+For a verification test, encode the native digest with the SPKI prefix
+and recompute the Bech32m checksum. An SPKI implementation can decode
+this string but must reject it when checking the key's SPKI.
+
+### Invalid encodings
 
 Reject each line in [invalid.txt](invalid.txt) independently. Line 7
 uses the token parser. All other lines use the URI parser.
@@ -77,3 +110,6 @@ uses the token parser. All other lines use the URI parser.
 | 7 | Token with a fragment |
 | 8-15 | Invalid combination, length, or unknown algorithm with a correct checksum |
 | 16-17 | Altered check symbol or uppercase data symbol |
+| 18-20 | Missing target, symmetric key target, or unsupported hash algorithm |
+| 21-22 | Short native digest or oversized SPKI digest |
+| 23 | Native target changed to `spki` without recomputing the checksum |

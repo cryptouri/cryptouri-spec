@@ -1,0 +1,48 @@
+name: Internet-Draft
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    name: Check generated RFCXML
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Mmark 2.2.52
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o mmark.tgz https://github.com/mmarkdown/mmark/releases/download/v2.2.52/mmark_2.2.52_linux_amd64.tgz
+          echo '204b0814424bae81f4d2b18870d41101f2cd6f658995d568809387c0909c8035  mmark.tgz' | sha256sum --check
+          tar -xzf mmark.tgz mmark
+
+      - name: Compare the draft with a fresh rendering
+        run: |
+          # Mmark can warn about a missing include while returning success.
+          grep -Fxq '{{cryptouri.md}}' draft.md
+          "$RUNNER_TEMP/mmark" draft.md > "$RUNNER_TEMP/rendered.xml" 2> "$RUNNER_TEMP/warnings"
+          cat "$RUNNER_TEMP/warnings"
+          test ! -s "$RUNNER_TEMP/warnings"
+          diff -u draft-arcieri-cryptouri-00.xml "$RUNNER_TEMP/rendered.xml"
+
+      - name: Validate RFCXML v3 with Jing
+        working-directory: ${{ runner.temp }}
+        env:
+          SCHEMAS: https://raw.githubusercontent.com/ietf-tools/xml2rfc/308795187d3c85a7aa366675d327bcbdd26a0a27/xml2rfc/data
+        run: |
+          curl -fsSL --retry 3 -o jing.jar https://repo.maven.apache.org/maven2/org/relaxng/jing/20241231/jing-20241231.jar
+          curl -fsSL --retry 3 -o v3.rng "$SCHEMAS/v3.rng"
+          curl -fsSL --retry 3 -o SVG-1.2-RFC.rng "$SCHEMAS/SVG-1.2-RFC.rng"
+          echo 'ea5e9026244d977e607d8b52212d6871498ece51939f9c49d0e7a77aad91133a  jing.jar' | sha256sum --check
+          echo '5faf4765fda08493fe51e2745d7ee156516869c216fad99c955a44d6b1980b7c  v3.rng' | sha256sum --check
+          echo '8460c53b5bb4cca7e7610afc9d71f44aa186f2de9a9fd52dfdd3cbacafa47da4  SVG-1.2-RFC.rng' | sha256sum --check
+          java -jar jing.jar v3.rng rendered.xml

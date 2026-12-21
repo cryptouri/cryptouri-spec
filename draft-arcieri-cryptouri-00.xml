@@ -1,0 +1,592 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- name="GENERATOR" content="github.com/mmarkdown/mmark Mmark Markdown Processor - mmark.miek.nl" -->
+<rfc version="3" ipr="trust200902" docName="draft-arcieri-cryptouri-00" submissionType="IETF" category="info" xml:lang="en" xmlns:xi="http://www.w3.org/2001/XInclude" indexInclude="false">
+
+<front>
+<title abbrev="CryptoURI">CryptoURI: Checksummed Text Encodings for Cryptographic Objects</title><seriesInfo value="draft-arcieri-cryptouri-00" stream="IETF" status="informational" name="Internet-Draft"></seriesInfo>
+<author initials="T." surname="Arcieri" fullname="Tony Arcieri"><organization>iqlusion</organization><address><postal><street></street>
+</postal><email>tony@iqlusion.io</email>
+</address></author><date year="2026" month="December" day="21"></date>
+<area>Security</area>
+<workgroup></workgroup>
+
+<abstract>
+<t>CryptoURI represents cryptographic objects as self-contained URIs and
+dash-separated tokens. A Bech32m checksum covers the kind of object,
+the algorithm, and the payload. This document defines encodings for
+ML-KEM encapsulation keys and secret seeds, as well as symmetric keys,
+key derivation inputs, digests, and Ed25519 objects. It describes how
+to process secret values in constant time.</t>
+</abstract>
+
+</front>
+
+<middle>
+
+<section anchor="conventions-and-references"><name>Conventions and References</name>
+<t>This document follows BCP 14 <xref target="RFC2119"></xref> <xref target="RFC8174"></xref>. It uses the URI
+syntax of <xref target="RFC3986"></xref> and ABNF as defined by
+<xref target="RFC5234"></xref> and <xref target="RFC7405"></xref>. The checksum follows <xref target="BIP173"></xref> and <xref target="BIP350"></xref>.
+ML-KEM keys follow <xref target="FIPS203"></xref> with the seed order of <xref target="RFC9935"></xref>.
+HKDF is defined in <xref target="RFC5869"></xref> and Ed25519 in <xref target="RFC8032"></xref>.</t>
+</section>
+
+<section anchor="cryptouri"><name>CryptoURI</name>
+<t>A CryptoURI encodes one cryptographic object. The prefix tells a reader
+what the object is and which algorithm can use it. For example,
+<tt>crypto:pub:key:mlkem768:</tt> introduces an ML-KEM-768 encapsulation key.
+Changing <tt>pub</tt> to <tt>sec</tt> would name a different object with a different
+length and checksum.</t>
+<t>A CryptoURI is self-contained. Reading it requires no network lookup.
+Parsing a key neither uses the key nor requests an operation. The same
+object can also be written as a dash-separated token for use where a
+colon would have special meaning.</t>
+<t>The key words &quot;MUST&quot;, &quot;MUST NOT&quot;, and &quot;MAY&quot; in this document are to be
+interpreted as described in BCP 14
+(<eref target="https://www.rfc-editor.org/rfc/rfc2119">RFC 2119</eref> and
+<eref target="https://www.rfc-editor.org/rfc/rfc8174">RFC 8174</eref>) when, and only
+when, they appear in all capitals, as shown here.</t>
+
+<section anchor="example"><name>Example</name>
+<t>Take the 64 bytes from <tt>00</tt> through <tt>3f</tt> in ascending hexadecimal order
+as an ML-KEM-768 seed. This is public test data. Join the two lines of
+each example without inserting any whitespace.</t>
+
+<sourcecode type="text"><![CDATA[crypto:sec:key:mlkem768:qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccryd
+pk8qarc0jqgfzyvjz2f389q5j52ev95hz7vp3xgengdfkxuurjw3m8s7nu0canxns4
+]]></sourcecode>
+<t>The last colon separates the human-readable part (HRP),
+<tt>crypto:sec:key:mlkem768</tt>, from 103 data symbols and six check symbols.
+The token form encodes the same seed.</t>
+
+<sourcecode type="text"><![CDATA[crypto-sec-key-mlkem768-qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccryd
+pk8qarc0jqgfzyvjz2f389q5j52ev95hz7vp3xgengdfkxuurjw3m8s7nu0cjle6xd
+]]></sourcecode>
+<t>The data symbols are identical. The HRP changed, so the encoder MUST
+recompute the checksum. In this example it changes from <tt>anxns4</tt> to
+<tt>jle6xd</tt>.</t>
+</section>
+
+<section anchor="syntax"><name>Syntax</name>
+<t>The URI uses the scheme <tt>crypto</tt> and a rootless path under
+<eref target="https://www.rfc-editor.org/rfc/rfc3986">RFC 3986</eref>. It has no authority
+or query. The token uses only unreserved characters. Both forms use
+lowercase ASCII before any fragment.</t>
+<t>The grammar uses ABNF (RFC 5234 and RFC 7405). The rule <tt>fragment</tt>
+comes from RFC 3986, Section 3.5. The rule <tt>symbol</tt> lists the alphabet
+by ASCII range. The encoding procedure gives the numeric order.</t>
+
+<sourcecode type="abnf"><![CDATA[crypto-uri = uri-hrp ":" body [ "#" fragment ]
+token      = token-hrp "-" body
+uri-hrp    = %s"crypto:" uri-kind ":" alg [ "+" alg ]
+token-hrp  = %s"crypto-" token-kind "-" alg [ "_" alg ]
+uri-kind   = %s"pub:key" / %s"sec:key" / %s"hash" / %s"sig"
+token-kind = %s"pub-key" / %s"sec-key" / %s"hash" / %s"sig"
+alg        = 1*(%x61-7A / %x30-39)
+body       = *symbol check
+check      = 6symbol
+symbol     = %x30 / %x32-39 / %x61 / %x63-68 / %x6A-6E /
+             %x70-7A
+]]></sourcecode>
+<t>The last six symbols of the body are the Bech32m checksum. The preceding
+symbols encode one binary payload. Parsers MUST check the original
+spelling before any case folding, percent decoding, or form decoding.
+In particular, <tt>+</tt> is literal.</t>
+<t>A URI fragment is an optional comment. The checksum excludes the <tt>#</tt>
+and everything after it. A parser MAY return the comment separately.
+If returned, it preserves percent escapes as written. Canonical
+serialization omits it. Tokens MUST NOT have a fragment.</t>
+</section>
+
+<section anchor="object-types"><name>Object types</name>
+<t>The kind and algorithm together determine the meaning and length of the
+payload. A decoder MUST reject unsupported combinations and incorrect
+lengths. It MUST NOT infer the algorithm from the number of bytes.
+The optional second algorithm is permitted only for the HKDF combinations
+below. All payloads use raw bytes without ASN.1 or length prefixes.</t>
+
+<section anchor="ml-kem-keys"><name>ML-KEM keys</name>
+<t>For each algorithm below, the URI HRPs are <tt>crypto:pub:key:</tt> followed by
+the algorithm for an encapsulation key and <tt>crypto:sec:key:</tt> followed by
+the algorithm for a seed. The lengths in the table are in bytes.</t>
+<table>
+<thead>
+<tr>
+<th>Algorithm</th>
+<th>Parameter set</th>
+<th align="right">Public key</th>
+<th align="right">Secret seed</th>
+</tr>
+</thead>
+
+<tbody>
+<tr>
+<td><tt>mlkem512</tt></td>
+<td>ML-KEM-512</td>
+<td align="right">800</td>
+<td align="right">64</td>
+</tr>
+
+<tr>
+<td><tt>mlkem768</tt></td>
+<td>ML-KEM-768</td>
+<td align="right">1184</td>
+<td align="right">64</td>
+</tr>
+
+<tr>
+<td><tt>mlkem1024</tt></td>
+<td>ML-KEM-1024</td>
+<td align="right">1568</td>
+<td align="right">64</td>
+</tr>
+</tbody>
+</table><t>The public payload is exactly the encapsulation key <tt>ek</tt> returned by
+ML-KEM.KeyGen in <eref target="https://doi.org/10.6028/NIST.FIPS.203">FIPS 203</eref>,
+Section 7.1. Table 3 gives its length. Before encapsulation, apply the
+encapsulation key check in Section 7.2. A correct length and checksum
+alone cannot establish that the key is valid.</t>
+<t>The secret payload is the 32-byte value <tt>d</tt> followed by the 32-byte
+value <tt>z</tt>, in the input order of FIPS 203, Algorithm 16. This is the
+seed representation described in
+<eref target="https://www.rfc-editor.org/rfc/rfc9935">RFC 9935</eref>, Section 6, with
+the surrounding ASN.1 encoding omitted. A library can regenerate
+the key pair from these bytes and the named parameter set. An expanded
+decapsulation key <tt>dk</tt> is invalid in this field. An encoder with only
+an expanded key cannot substitute any 64 bytes of it for the seed.</t>
+<t>For example, the ML-KEM-768 seed above and its corresponding public
+key both use the label <tt>mlkem768</tt>. Their complete encodings occupy
+133 and 1925 characters respectively. The prefix makes this difference
+predictable before the decoder reads any secret data.</t>
+</section>
+
+<section anchor="other-objects"><name>Other objects</name>
+<t>The following table omits the common <tt>crypto:</tt> prefix. Sizes are in
+bytes. All <tt>sec:key</tt> payloads are secret. A digest or signature may
+itself authorize an action, so <tt>hash</tt> and <tt>sig</tt> imply no permission
+to disclose their contents.</t>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th align="right">Size</th>
+<th>Binary object</th>
+</tr>
+</thead>
+
+<tbody>
+<tr>
+<td><tt>hash:sha256</tt></td>
+<td align="right">32</td>
+<td>SHA-256 digest</td>
+</tr>
+
+<tr>
+<td><tt>sec:key:aes128gcm</tt></td>
+<td align="right">16</td>
+<td>AES-128-GCM key</td>
+</tr>
+
+<tr>
+<td><tt>sec:key:aes256gcm</tt></td>
+<td align="right">32</td>
+<td>AES-256-GCM key</td>
+</tr>
+
+<tr>
+<td><tt>sec:key:chacha20poly1305</tt></td>
+<td align="right">32</td>
+<td>ChaCha20-Poly1305 key</td>
+</tr>
+
+<tr>
+<td><tt>sec:key:hkdfsha256</tt></td>
+<td align="right">32</td>
+<td>HKDF-SHA-256 input key material</td>
+</tr>
+
+<tr>
+<td><tt>pub:key:ed25519</tt></td>
+<td align="right">32</td>
+<td>RFC 8032 public key</td>
+</tr>
+
+<tr>
+<td><tt>sec:key:ed25519</tt></td>
+<td align="right">32</td>
+<td>RFC 8032 secret seed</td>
+</tr>
+
+<tr>
+<td><tt>sig:ed25519</tt></td>
+<td align="right">64</td>
+<td>RFC 8032 signature, R followed by S</td>
+</tr>
+</tbody>
+</table><t>An HKDF key MAY specify one intended output algorithm from <tt>aes128gcm</tt>,
+<tt>aes256gcm</tt>, <tt>chacha20poly1305</tt>, and <tt>ed25519</tt>. For example,
+<tt>hkdfsha256+aes256gcm</tt> still encodes 32 bytes of input key material.
+The token form uses <tt>hkdfsha256_aes256gcm</tt>. The consuming protocol
+specifies the salt, context, and output length under RFC 5869.
+Parsing or serializing a key never runs the KDF.</t>
+<t>A <tt>crypto:hash:sha256:</tt> URI carries a digest. It says nothing about
+the input to SHA-256. To use a digest as a key fingerprint, a protocol
+must specify which key representation to hash, how it identifies the
+algorithm, and how a verifier obtains the expected digest. The Bech32m
+checksum serves a separate purpose.</t>
+</section>
+</section>
+
+<section anchor="encoding"><name>Encoding</name>
+<t>Use the alphabet and polymod operation in <eref target="https://bips.dev/173/">BIP 173</eref>
+and the Bech32m checksum constant in <eref target="https://bips.dev/350/">BIP 350</eref>.
+CryptoURI uses its own separators and imposes no format-wide length
+limit on the HRP, payload, or complete string. A Bitcoin address decoder
+that enforces the BIP 173 length limits can reject a valid CryptoURI.</t>
+
+<ol spacing="compact">
+<li>Select the HRP for the object and desired form. Exclude the final
+separator. For a token, replace each colon inside the HRP with a dash
+and the HKDF plus sign, if present, with an underscore.</li>
+<li>Read the payload most significant bit first, preserving byte order.
+Split it into five-bit words. Pad the last word on the right with zero
+bits. For N bytes the number of words is the ceiling of 8N/5.</li>
+<li>Expand the HRP into the high three bits of each ASCII byte in order,
+one zero word, and the low five bits of each byte in order.
+Append the data words and six zero words. Apply BIP 173 polymod
+and XOR the result with <tt>0x2bc830a3</tt>. The six zeros reserve the
+30 bits that will hold the checksum.</li>
+<li>Split the 30-bit result into six five-bit words, most significant
+first. Write the HRP and the final separator, followed by the data
+words and the check words. The alphabet below gives the character
+for each word in order, starting at zero. For secrets, use the
+constant-time selection method below or an equivalent method.</li>
+</ol>
+
+<sourcecode type="text"><![CDATA[qpzry9x8gf2tvdw0s3jn54khce6mua7l
+]]></sourcecode>
+<t>For an HRP of H characters and a payload of N bytes, the encoded length
+before a fragment is <tt>H + 1 + ceil(8N / 5) + 6</tt>. Each complete group of
+five bytes becomes eight symbols. To avoid overflowing an intermediate
+product, split N into <tt>5q + r</tt>, where <tt>0 &lt;= r &lt; 5</tt>. The data then takes
+<tt>8q + ceil(8r / 5)</tt> symbols. Check all additions and multiplications.
+An implementation MAY enforce a local resource budget. Reject an
+oversized input without truncating it. Check the expected length for
+the type before allocating payload storage.</t>
+</section>
+
+<section anchor="decoding"><name>Decoding</name>
+
+<ol spacing="compact">
+<li>Select the expected form. Identify a supported HRP and its final
+separator. Determine the body extent from the public framing and
+length rules for the type. Validate any trailing URI fragment separately.
+Neither separator nor the fragment marker occurs in the alphabet.</li>
+<li>Map the body to five-bit words. Apply polymod to the expanded HRP
+followed by the entire body, including the six check words.
+The result MUST equal <tt>0x2bc830a3</tt>.</li>
+<li>Discard the six check words. Recover whole bytes from the remaining
+bits, most significant first. Reject five or more leftover bits or any
+nonzero leftover bit. Reject an incorrect byte count for the type.</li>
+<li>Return the type, any intended derivation algorithm, and the bytes.
+Return the comment separately if requested.</li>
+</ol>
+<t>A decoder MUST reject any failed check before returning an object.
+Before use, the caller MUST check the kind, algorithm, and any specified
+HKDF output algorithm against the intended operation.
+Two encodings refer to the same object when their types, intended
+derivation algorithms, and binary payloads agree.</t>
+</section>
+
+<section anchor="constant-time-implementation"><name>Constant-time implementation</name>
+<t>A secret key is exposed to the text codec on its way into and out of
+storage. A table lookup indexed by a key byte or a five-bit word can
+reveal information through the cache. Branches in the checksum loop
+can do the same even when the alphabet conversion is constant-time.</t>
+<t>Implementations MUST use constant-time Bech32m encoding and decoding for
+secret objects. Protect the payload, the six check symbols, intermediate
+words, and checksum state. This includes malformed bodies.</t>
+<t>The form, HRP, buffer sizes, and body length are public. So are the
+optional comment and its location. For a fixed public layout, secret
+values MUST NOT affect control flow, memory addresses, or the operands
+of instructions whose latency depends on those operands. A decoder
+can reveal the final success or failure.
+It MUST NOT reveal the position of the first invalid symbol.</t>
+<t>The following Rust examples illustrate one implementation. Other
+implementations can meet the same requirements.</t>
+
+<section anchor="establish-the-public-layout"><name>Establish the public layout</name>
+<t>Parse the public type from the front. For a fixed-size object, compute
+the body end from its byte count. Only at that offset can a URI fragment
+begin. For a variable-length secret, obtain the extent from public framing
+or examine the entire input using masked selection. Avoid searching
+backward through secret text for a delimiter or stopping at the first
+unexpected byte. An implementation can reject an unsupported public type,
+an impossible public length, or insufficient buffer space immediately.</t>
+</section>
+
+<section anchor="select-symbols-without-secret-indices"><name>Select symbols without secret indices</name>
+<t>For two bytes <tt>x</tt> and <tt>y</tt>, their XOR is in the range 0 through 255.
+Subtracting one in a 16-bit unsigned register gives 65535 for equality
+and at most 254 otherwise. The high byte is therefore an all-ones or
+all-zeros mask.</t>
+
+<sourcecode type="rust"><![CDATA[fn eq_mask(x: u8, y: u8) -> u8 {
+    u16::from(x ^ y).wrapping_sub(1).to_be_bytes()[0]
+}
+]]></sourcecode>
+<t>To encode a five-bit word, visit all 32 entries in public order.
+Exactly one mask keeps its character. This works for the data and the
+checksum alike.</t>
+
+<sourcecode type="rust"><![CDATA[const ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+fn encode_symbol(word: u8) -> u8 {
+    let mut byte = 0;
+    for (i, &c) in (0u8..32).zip(ALPHABET) {
+        byte |= c & eq_mask(i, word);
+    }
+    byte
+}
+]]></sourcecode>
+<t>To decode, compare the input with every character and select its
+index. The lowercase alphabet rejects uppercase spellings. A missing
+match contributes zero to the checksum calculation and sets the
+accumulated error <tt>bad</tt>. The separate match mask distinguishes an
+invalid character from <tt>q</tt>, whose index is zero.</t>
+
+<sourcecode type="rust"><![CDATA[fn decode_symbol(byte: u8, bad: &mut u32) -> u8 {
+    let mut word = 0;
+    let mut found = 0;
+    for (i, &c) in (0u8..32).zip(ALPHABET) {
+        let mask = eq_mask(c, byte);
+        word |= i & mask;
+        found |= mask;
+    }
+    *bad |= u32::from(!found);
+    word
+}
+]]></sourcecode>
+<t>An optimized implementation can pack eight characters into each of four
+64-bit constants. Use masks from the top two bits of the word to select
+a constant. Then use the remaining three bits to select halves with
+fixed shifts of 32, 16, and 8 bits. Load all candidate constants from
+public addresses. A secret index into the packed array would reintroduce
+the original problem.</t>
+</section>
+
+<section anchor="update-the-checksum-without-secret-branches"><name>Update the checksum without secret branches</name>
+<t>Start with a 30-bit state of 1. Each BIP 173 polymod step shifts in five
+bits. The outgoing five bits select generator polynomials. To apply all
+five operations unconditionally, negate each outgoing bit modulo 2^32.
+The resulting mask keeps the corresponding generator for a one bit and
+contributes zero for a zero bit.</t>
+
+<sourcecode type="rust"><![CDATA[const GENERATORS: [u32; 5] =
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+fn step(state: u32, word: u8) -> u32 {
+    let mut top = state >> 25;
+    let mut next = ((state & 0x01ff_ffff) << 5) ^ u32::from(word);
+    for generator in GENERATORS {
+        next ^= generator & (top & 1).wrapping_neg();
+        top >>= 1;
+    }
+    next
+}
+]]></sourcecode>
+</section>
+
+<section anchor="regroup-and-validate-the-whole-body"><name>Regroup and validate the whole body</name>
+<t>The public bit count determines when to emit a byte or word. During
+encoding, append eight bits at a time and emit five bits while available.
+Right-pad the last partial word with zeros. During decoding, append five
+bits at a time and emit eight bits when available. At most seven bits
+can remain before adding a word, so a 16-bit window suffices.</t>
+<t>The following decoder starts with the state after the expanded HRP.
+<tt>data</tt> excludes the six check symbols in <tt>check</tt>. The caller has already
+validated the public lengths and provided exactly <tt>floor(5D / 8)</tt> bytes
+of private scratch storage in <tt>out</tt> for D data symbols. Only data words
+produce bytes. All words contribute to the final state.</t>
+
+<sourcecode type="rust"><![CDATA[fn decode_body(
+    mut state: u32,
+    data: &[u8],
+    check: &[u8; 6],
+    out: &mut [u8],
+) -> bool {
+    let mut bad = 0;
+    let mut window = 0u16;
+    let mut bits = 0;
+    let mut written = 0;
+
+    // Any previous high bits fall outside the next emitted byte.
+    for &byte in data {
+        let word = decode_symbol(byte, &mut bad);
+        state = step(state, word);
+        window = (window << 5) | u16::from(word);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out[written] = (window >> bits) as u8;
+            written += 1;
+        }
+    }
+
+    // Include every check symbol even if a data symbol was invalid.
+    for &byte in check {
+        state = step(state, decode_symbol(byte, &mut bad));
+    }
+
+    // At most four zero padding bits can complete a data word.
+    bad |= u32::from(bits >= 5);
+    bad |= u32::from(window & ((1u16 << bits) - 1));
+    bad |= state ^ 0x2bc8_30a3;
+    bad == 0
+}
+]]></sourcecode>
+<t>Release the object only on success. Clear temporary secret buffers on
+every exit. Check optimized machine code on each supported target.
+Compilers can turn selection expressions into branches or indexed loads.
+Compare instruction and memory-address traces for equal-length inputs,
+including malformed bodies with errors at different offsets. A matching
+set of test traces alone cannot establish constant-time behavior.</t>
+</section>
+</section>
+
+<section anchor="test-vector-for-long-inputs"><name>Test vector for long inputs</name>
+<t>To test the checksum independently of the object types, use 257
+lowercase ASCII <tt>x</tt> characters as the HRP and <tt>:</tt> as the separator.
+Repeat the sequence of bytes from 0 through 255 in ascending order
+32 times. The resulting 8192 bytes occupy 13108 symbols with four
+zero padding bits. The Bech32m check symbols are <tt>96r448</tt>. The entire
+encoding is 13372 characters long. This synthetic HRP does not name a
+CryptoURI type, so only the underlying codec should accept it.</t>
+</section>
+
+<section anchor="security-considerations"><name>Security Considerations</name>
+<t>A secret URI or token conveys the secret itself. Handle both forms as
+key material. Avoid URL handlers, logs, command histories, and diagnostics
+that record the input. Minimize copies. The constant-time requirements
+above cover both reading and writing secrets. They do not hide length.</t>
+<t>The checksum detects transcription errors. Anyone who can change the data
+can also recompute it. Authenticate the source before trusting an object.
+Do not rely on the error detection bounds for 90-character Bech32 strings
+when processing longer encodings. Never use a comment to select a trusted
+identity, grant authority, or override an algorithm.</t>
+</section>
+</section>
+
+<section anchor="iana-considerations"><name>IANA Considerations</name>
+<t>This document requests no IANA action. The <tt>crypto</tt> URI scheme is a
+proposal for use by applications that agree on this format.</t>
+</section>
+
+</middle>
+
+<back>
+<references><name>Normative References</name>
+<reference anchor="BIP173" target="https://bips.dev/173/">
+  <front>
+    <title>Base32 address format for native v0-16 witness outputs</title>
+    <author initials="P." surname="Wuille"></author>
+    <author initials="G." surname="Maxwell"></author>
+    <date year="2017"></date>
+  </front>
+  <seriesInfo name="BIP" value="173"></seriesInfo>
+</reference>
+<reference anchor="BIP350" target="https://bips.dev/350/">
+  <front>
+    <title>Bech32m format for v1+ witness addresses</title>
+    <author initials="P." surname="Wuille"></author>
+    <date year="2021"></date>
+  </front>
+  <seriesInfo name="BIP" value="350"></seriesInfo>
+</reference>
+<reference anchor="FIPS203" target="https://doi.org/10.6028/NIST.FIPS.203">
+  <front>
+    <title>Module-Lattice-Based Key-Encapsulation Mechanism Standard</title>
+    <author>
+      <organization>National Institute of Standards and Technology</organization>
+    </author>
+    <date year="2024" month="August"></date>
+  </front>
+  <seriesInfo name="FIPS" value="203"></seriesInfo>
+</reference>
+<reference anchor="RFC2119" target="https://www.rfc-editor.org/rfc/rfc2119">
+  <front>
+    <title>Key words for use in RFCs to Indicate Requirement Levels</title>
+    <author initials="S." surname="Bradner"></author>
+    <date year="1997" month="March"></date>
+  </front>
+  <seriesInfo name="RFC" value="2119"></seriesInfo>
+</reference>
+<reference anchor="RFC3986" target="https://www.rfc-editor.org/rfc/rfc3986">
+  <front>
+    <title>Uniform Resource Identifier (URI): Generic Syntax</title>
+    <author initials="T." surname="Berners-Lee"></author>
+    <author initials="R." surname="Fielding"></author>
+    <author initials="L." surname="Masinter"></author>
+    <date year="2005" month="January"></date>
+  </front>
+  <seriesInfo name="RFC" value="3986"></seriesInfo>
+</reference>
+<reference anchor="RFC5234" target="https://www.rfc-editor.org/rfc/rfc5234">
+  <front>
+    <title>Augmented BNF for Syntax Specifications: ABNF</title>
+    <author initials="D." surname="Crocker" role="editor"></author>
+    <author initials="P." surname="Overell"></author>
+    <date year="2008" month="January"></date>
+  </front>
+  <seriesInfo name="RFC" value="5234"></seriesInfo>
+</reference>
+<reference anchor="RFC5869" target="https://www.rfc-editor.org/rfc/rfc5869">
+  <front>
+    <title>HMAC-based Extract-and-Expand Key Derivation Function (HKDF)</title>
+    <author initials="H." surname="Krawczyk"></author>
+    <author initials="P." surname="Eronen"></author>
+    <date year="2010" month="May"></date>
+  </front>
+  <seriesInfo name="RFC" value="5869"></seriesInfo>
+</reference>
+<reference anchor="RFC7405" target="https://www.rfc-editor.org/rfc/rfc7405">
+  <front>
+    <title>Case-Sensitive String Support in ABNF</title>
+    <author initials="P." surname="Kyzivat"></author>
+    <date year="2014" month="December"></date>
+  </front>
+  <seriesInfo name="RFC" value="7405"></seriesInfo>
+</reference>
+<reference anchor="RFC8032" target="https://www.rfc-editor.org/rfc/rfc8032">
+  <front>
+    <title>Edwards-Curve Digital Signature Algorithm (EdDSA)</title>
+    <author initials="S." surname="Josefsson"></author>
+    <author initials="I." surname="Liusvaara"></author>
+    <date year="2017" month="January"></date>
+  </front>
+  <seriesInfo name="RFC" value="8032"></seriesInfo>
+</reference>
+<reference anchor="RFC8174" target="https://www.rfc-editor.org/rfc/rfc8174">
+  <front>
+    <title>Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words</title>
+    <author initials="B." surname="Leiba"></author>
+    <date year="2017" month="May"></date>
+  </front>
+  <seriesInfo name="RFC" value="8174"></seriesInfo>
+</reference>
+<reference anchor="RFC9935" target="https://www.rfc-editor.org/rfc/rfc9935">
+  <front>
+    <title>Internet X.509 Public Key Infrastructure - Algorithm Identifiers for the Module-Lattice-Based Key-Encapsulation Mechanism (ML-KEM)</title>
+    <author initials="S." surname="Turner"></author>
+    <author initials="P." surname="Kampanakis"></author>
+    <author initials="J." surname="Massimo"></author>
+    <author initials="B. E." surname="Westerbaan"></author>
+    <date year="2026" month="March"></date>
+  </front>
+  <seriesInfo name="RFC" value="9935"></seriesInfo>
+</reference>
+</references>
+
+</back>
+
+</rfc>
